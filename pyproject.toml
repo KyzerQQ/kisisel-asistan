@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kisisel-asistan"
+version = "0.1.0"
+description = "A private assistant that runs on your own PC: Ollama chat, memory, safe local tools, and a QLoRA fine-tuning pipeline sized for a 12 GB GPU."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+  "fastapi>=0.110",
+  "httpx>=0.27",
+  "pydantic>=2.6",
+  "pydantic-settings>=2.2",
+  "uvicorn>=0.29",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "respx>=0.21"]
+# Training extras. Install torch with CUDA first (see EVDE-DENE.md), then: pip install -e ".[train]"
+train = [
+  "transformers>=4.45",
+  "peft>=0.13",
+  "accelerate>=0.34",
+  "bitsandbytes>=0.44",
+  "safetensors>=0.4",
+]
+
+[project.scripts]
+asistan = "kisisel_asistan.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+kisisel_asistan = ["web/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

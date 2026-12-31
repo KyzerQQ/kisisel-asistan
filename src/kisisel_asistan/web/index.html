@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kişisel Asistan</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --text:#e6e8ee; --muted:#8a93a6; --accent:#6aa9ff; --ok:#4fc38a; --warn:#e2b04a; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f6f7f9; --panel:#fff; --line:#e3e6ec; --text:#1b1f27; --muted:#667085; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--text); display:grid; grid-template-columns: 240px 1fr; height:100vh; }
+  aside { border-right:1px solid var(--line); padding:12px; overflow:auto; background:var(--panel); }
+  aside h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:16px 0 6px; }
+  aside button { width:100%; text-align:left; background:none; border:1px solid transparent; color:var(--text); padding:6px 8px; border-radius:6px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  aside button:hover, aside button.active { border-color:var(--line); background:var(--bg); }
+  #new { border-color:var(--line); margin-bottom:8px; }
+  .rem { font-size:13px; color:var(--muted); padding:4px 0; border-bottom:1px dashed var(--line); }
+  .rem.due { color:var(--warn); }
+  main { display:flex; flex-direction:column; height:100vh; }
+  #log { flex:1; overflow:auto; padding:20px; display:flex; flex-direction:column; gap:12px; }
+  .msg { max-width:760px; padding:10px 14px; border-radius:10px; white-space:pre-wrap; }
+  .user { align-self:flex-end; background:var(--accent); color:#fff; }
+  .assistant { align-self:flex-start; background:var(--panel); border:1px solid var(--line); }
+  .tool { font-size:12px; color:var(--muted); margin-top:6px; }
+  .tool b { color:var(--ok); font-weight:600; }
+  .tool.err b { color:var(--warn); }
+  form { display:flex; gap:8px; padding:12px; border-top:1px solid var(--line); background:var(--panel); }
+  textarea { flex:1; resize:none; height:52px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); padding:10px; font:inherit; }
+  form button { padding:0 18px; border-radius:8px; border:0; background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+  #status { font-size:12px; color:var(--muted); padding:6px 20px; }
+</style>
+</head>
+<body>
+<aside>
+  <button id="new">+ Yeni sohbet</button>
+  <h2>Sohbetler</h2>
+  <div id="sessions"></div>
+  <h2>Hatırlatmalar</h2>
+  <div id="reminders"></div>
+</aside>
+<main>
+  <div id="status">bağlanıyor…</div>
+  <div id="log"></div>
+  <form id="f">
+    <textarea id="q" placeholder="Bir şey sor, not al, hatırlatma kur… (Enter gönderir, Shift+Enter yeni satır)"></textarea>
+    <button>Gönder</button>
+  </form>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+let sessionId = null;
+const token = new URLSearchParams(location.hash.slice(1)).get("token");
+const headers = { "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) };
+const api = (path, opts = {}) => fetch(path, { headers, ...opts }).then(r => r.ok ? r.json() : r.json().then(e => Promise.reject(e.detail || r.status)));
+
+function addMsg(role, text, tools = []) {
+  const div = document.createElement("div");
+  div.className = "msg " + role;
+  div.textContent = text;
+  for (const t of tools) {
+    const tl = document.createElement("div");
+    tl.className = "tool" + (t.ok ? "" : " err");
+    tl.innerHTML = "<b></b> <span></span>";
+    tl.querySelector("b").textContent = (t.ok ? "✓ " : "✗ ") + t.name;
+    tl.querySelector("span").textContent = JSON.stringify(t.args);
+    div.appendChild(tl);
+  }
+  $("#log").appendChild(div);
+  $("#log").scrollTop = $("#log").scrollHeight;
+}
+
+async function loadSessions() {
+  const list = await api("/api/sessions");
+  const box = $("#sessions"); box.innerHTML = "";
+  for (const s of list) {
+    const b = document.createElement("button");
+    b.textContent = s.title || "(boş)";
+    if (s.id === sessionId) b.className = "active";
+    b.onclick = () => openSession(s.id);
+    box.appendChild(b);
+  }
+}
+
+async function openSession(id) {
+  sessionId = id; $("#log").innerHTML = "";
+  const data = await api("/api/sessions/" + id);
+  for (const m of data.messages) addMsg(m.role, m.content, (m.meta && m.meta.tools) || []);
+  loadSessions();
+}
+
+async function loadReminders() {
+  const list = await api("/api/reminders");
+  const box = $("#reminders"); box.innerHTML = list.length ? "" : '<div class="rem">yok</div>';
+  const now = new Date().toISOString().slice(0, 16);
+  for (const r of list.slice(0, 12)) {
+    const d = document.createElement("div");
+    d.className = "rem" + (r.due_at <= now ? " due" : "");
+    d.textContent = r.due_at.replace("T", " ") + " · " + r.text;
+    box.appendChild(d);
+  }
+}
+
+$("#f").onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $("#q").value.trim(); if (!text) return;
+  $("#q").value = ""; addMsg("user", text);
+  $("#status").textContent = "düşünüyor…";
+  try {
+    const turn = await api("/api/chat", { method: "POST", body: JSON.stringify({ message: text, session_id: sessionId }) });
+    sessionId = turn.session_id;
+    addMsg("assistant", turn.reply, turn.tools);
+    $("#status").textContent = `${turn.model} · ${turn.seconds}s`;
+    loadSessions(); loadReminders();
+  } catch (err) { addMsg("assistant", "Hata: " + err); $("#status").textContent = "hata"; }
+};
+$("#q").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#f").requestSubmit(); } });
+$("#new").onclick = () => { sessionId = null; $("#log").innerHTML = ""; loadSessions(); };
+
+api("/healthz").then(h => {
+  $("#status").textContent = h.ollama === "unreachable" ? "Ollama'ya ulaşılamıyor — 'ollama serve' çalışıyor mu?"
+    : h.model_installed === false ? `Model yüklü değil: ollama pull ${h.model}` : `hazır · ${h.model}`;
+}).catch(() => { $("#status").textContent = "sunucuya ulaşılamıyor"; });
+loadSessions(); loadReminders(); setInterval(loadReminders, 60000);
+</script>
+</body>
+</html>
